@@ -2391,12 +2391,17 @@ function TimerTypeEntry(props) {
             properties,
         });
     };
-    // Every type is offered on every element: which combinations run is the
-    // engine's to say, and it takes more of them than the Zeebe provider offers.
+    // Every type is offered wherever the engine takes it, which is on more
+    // elements than the Zeebe provider offers them on. It takes no duration on
+    // the start event of a process, so none is offered there. A model which
+    // carries one all the same keeps the option, for the select to show what the
+    // model holds until another type is chosen.
     const getOptions = () => [
         { value: '', label: translate('<none>') },
         { value: 'timeDate', label: translate('Date') },
-        { value: 'timeDuration', label: translate('Duration') },
+        ...(isProcessStartEvent(element) && timerDefinitionType !== 'timeDuration'
+            ? []
+            : [{ value: 'timeDuration', label: translate('Duration') }]),
         { value: 'timeCycle', label: translate('Cycle') },
     ];
     return propertiesPanel.SelectEntry({

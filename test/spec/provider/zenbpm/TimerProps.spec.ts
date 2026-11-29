@@ -49,6 +49,11 @@ describe('provider/zenbpm - timer event definition', function() {
     return domQuery(`[data-entry-id="${TYPE_ENTRY}"] select`, container) as HTMLSelectElement;
   }
 
+  // the types the select offers, as value:label
+  function typeOptions() {
+    return Array.from(typeSelect().options).map((option) => `${option.value}:${option.label}`);
+  }
+
   function valueEntry() {
     return domQuery(`[data-entry-id="${VALUE_ENTRY}"]`, container) as HTMLElement;
   }
@@ -79,7 +84,6 @@ describe('provider/zenbpm - timer event definition', function() {
   describe('group', function() {
 
     for (const id of [
-      'TimerStart_Process',
       'TimerCatch_Literal',
       'TimerCatch_Expression',
       'TimerBoundary_Interrupting',
@@ -93,14 +97,52 @@ describe('provider/zenbpm - timer event definition', function() {
         expect(domQueryAll(`[data-entry-id="${TYPE_ENTRY}"]`, container), 'type entries').to.have.length(1);
         expect(domQueryAll(`[data-entry-id="${VALUE_ENTRY}"]`, container), 'value entries').to.have.length(1);
 
-        const options = Array.from(typeSelect().options).map((option) => `${option.value}:${option.label}`);
-        expect(options).to.eql([ ':<none>', 'timeDate:Date', 'timeDuration:Duration', 'timeCycle:Cycle' ]);
+        expect(typeOptions()).to.eql([ ':<none>', 'timeDate:Date', 'timeDuration:Duration', 'timeCycle:Cycle' ]);
 
         const toggle = feelToggle();
         expect(toggle, 'FEEL toggle').to.exist;
         expect(toggle.disabled, 'FEEL is optional').to.be.false;
       }));
     }
+
+
+    it('should offer no duration on the start event of a process', inject(async function(elementRegistry, selection) {
+      await select(elementRegistry, selection, 'TimerStart_Process');
+
+      expect(findGroup(container, TIMER_GROUP), 'timer group').to.exist;
+      expect(typeOptions()).to.eql([ ':<none>', 'timeDate:Date', 'timeCycle:Cycle' ]);
+
+      const toggle = feelToggle();
+      expect(toggle, 'FEEL toggle').to.exist;
+      expect(toggle.disabled, 'FEEL is optional').to.be.false;
+    }));
+
+
+    it('should offer no duration on the start event of a process whatever type is chosen', inject(async function(elementRegistry, selection) {
+      await select(elementRegistry, selection, 'TimerStart_Process');
+
+      for (const type of [ 'timeDate', '', 'timeCycle' ]) {
+        await act(() => fireEvent.change(typeSelect(), { target: { value: type } }));
+
+        expect(typeSelect().value, `chosen ${type}`).to.equal(type);
+        expect(typeOptions(), `chosen ${type}`).to.eql([ ':<none>', 'timeDate:Date', 'timeCycle:Cycle' ]);
+      }
+    }));
+
+
+    it('should show the duration a start event of a process carries, until another type is chosen', inject(async function(elementRegistry, selection) {
+      const event = await select(elementRegistry, selection, 'TimerStart_ProcessWithDuration');
+
+      expect(typeSelect().value).to.equal('timeDuration');
+      expect(typeOptions()).to.eql([ ':<none>', 'timeDate:Date', 'timeDuration:Duration', 'timeCycle:Cycle' ]);
+      expect(staticInput().value).to.equal('PT1H');
+
+      await act(() => fireEvent.change(typeSelect(), { target: { value: 'timeDate' } }));
+
+      expect(getTimerDefinitionType(getTimerEventDefinition(event))).to.equal('timeDate');
+      expect(typeOptions()).to.eql([ ':<none>', 'timeDate:Date', 'timeCycle:Cycle' ]);
+      expect(await saveXML()).not.to.contain('PT1H');
+    }));
 
 
     it('should offer only the type while none is chosen', inject(async function(elementRegistry, selection) {
@@ -314,7 +356,9 @@ describe('provider/zenbpm - timer event definition', function() {
     }
 
     it('should tell the start event of a process from the other timer events', inject(function(elementRegistry) {
-      expect(isProcessStartEvent(elementRegistry.get('TimerStart_Process'))).to.be.true;
+      for (const id of [ 'TimerStart_Process', 'TimerStart_ProcessWithDuration' ]) {
+        expect(isProcessStartEvent(elementRegistry.get(id)), id).to.be.true;
+      }
 
       for (const id of [
         'TimerStart_EventSubProcess',

@@ -12,6 +12,11 @@
         <bpmn:timeCycle xsi:type="bpmn:tFormalExpression">0 2 * * *</bpmn:timeCycle>
       </bpmn:timerEventDefinition>
     </bpmn:startEvent>
+    <bpmn:startEvent id="TimerStart_ProcessWithDuration" name="In an hour">
+      <bpmn:timerEventDefinition id="TimerEventDefinition_startWithDuration">
+        <bpmn:timeDuration xsi:type="bpmn:tFormalExpression">PT1H</bpmn:timeDuration>
+      </bpmn:timerEventDefinition>
+    </bpmn:startEvent>
     <bpmn:intermediateCatchEvent id="TimerCatch_Literal" name="15 minutes">
       <bpmn:timerEventDefinition id="TimerEventDefinition_literal">
         <bpmn:timeDuration xsi:type="bpmn:tFormalExpression">PT15M</bpmn:timeDuration>
@@ -51,6 +56,9 @@
     <bpmndi:BPMNPlane id="BPMNPlane_1" bpmnElement="Process_1">
       <bpmndi:BPMNShape id="TimerStart_Process_di" bpmnElement="TimerStart_Process">
         <dc:Bounds x="152" y="102" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="TimerStart_ProcessWithDuration_di" bpmnElement="TimerStart_ProcessWithDuration">
+        <dc:Bounds x="152" y="32" width="36" height="36" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="TimerCatch_Literal_di" bpmnElement="TimerCatch_Literal">
         <dc:Bounds x="252" y="102" width="36" height="36" />
