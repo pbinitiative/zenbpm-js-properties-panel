@@ -2324,6 +2324,12 @@ function reportSourcesOfChangedSequenceFlows(injector) {
 // in the order the stock provider reads them
 const TIMER_DEFINITION_TYPES = ['timeDate', 'timeCycle', 'timeDuration'];
 const TIMER_ELEMENT_TYPES = ['bpmn:StartEvent', 'bpmn:IntermediateCatchEvent', 'bpmn:BoundaryEvent'];
+// in the order the type select lists them
+const TIMER_TYPE_OPTIONS = [
+    { value: 'timeDate', label: 'Date' },
+    { value: 'timeDuration', label: 'Duration' },
+    { value: 'timeCycle', label: 'Cycle' },
+];
 /**
  * The `bpmn:TimerEventDefinition` of the element, or `undefined` if it has
  * none.
@@ -2351,6 +2357,69 @@ function isProcessStartEvent(element) {
     if (!bo || !bo.$instanceOf('bpmn:StartEvent'))
         return false;
     return !bo.$parent?.$instanceOf('bpmn:SubProcess');
+}
+function isEventSubProcessStartEvent(bo) {
+    const parent = bo.$parent;
+    return bo.$instanceOf('bpmn:StartEvent') && !!parent?.$instanceOf('bpmn:SubProcess') && parent.get('triggeredByEvent') === true;
+}
+/**
+ * Whether the element is the start event of a sub-process which is no event
+ * sub-process: an embedded sub-process, a transaction or an ad-hoc
+ * sub-process. A timer there is no valid BPMN, and bpmn-js offers none, but a
+ * model drawn elsewhere may carry one. The engine creates no timer for it:
+ * the sub-process starts at once.
+ */
+function isPlainSubProcessStartEvent(element) {
+    const bo = element?.businessObject;
+    if (!bo || !bo.$instanceOf('bpmn:StartEvent'))
+        return false;
+    return !!bo.$parent?.$instanceOf('bpmn:SubProcess') && !isEventSubProcessStartEvent(bo);
+}
+// a boundary event says it with cancelActivity, a start event with isInterrupting
+function isInterrupting(bo) {
+    if (bo.$instanceOf('bpmn:BoundaryEvent'))
+        return bo.get('cancelActivity') !== false;
+    return bo.get('isInterrupting') !== false;
+}
+/**
+ * Whether a timer of the given type (timeDate / timeDuration / timeCycle)
+ * makes sense on the element. On the timer events BPMN knows, the rules are
+ * those of the Zeebe provider of the stock panel, which offers a type where
+ * the engine acts on it in full:
+ *
+ * - a date fits every timer event;
+ * - a duration is measured from the moment the token arrives, the activity
+ *   starts or the scope of an event sub-process becomes active. The start
+ *   event of a process has no such moment, and the engine refuses one there;
+ * - a cycle fits where the event can fire more than once: the start event of
+ *   a process, and a non-interrupting boundary event or event sub-process
+ *   start. An intermediate catch event lets its token go on with the first
+ *   occurrence, an interrupting boundary event ends its activity with it and
+ *   an interrupting start event of an event sub-process the enclosing scope.
+ *   The engine takes a cycle there all the same, but creates one timer, for
+ *   the next occurrence, and does not repeat it.
+ *
+ * No type fits the start event of a sub-process which is no event sub-process
+ * (see isPlainSubProcessStartEvent): the engine creates no timer for it. The
+ * Zeebe provider offers a date and a cycle there, as on the start event of a
+ * process.
+ */
+function isTimerDefinitionTypeSupported(type, element) {
+    const bo = element?.businessObject;
+    if (!bo || isPlainSubProcessStartEvent(element))
+        return false;
+    const startEvent = bo.$instanceOf('bpmn:StartEvent');
+    switch (type) {
+        case 'timeDate':
+            return true;
+        case 'timeDuration':
+            return !startEvent || isEventSubProcessStartEvent(bo);
+        case 'timeCycle':
+            if (startEvent)
+                return !isEventSubProcessStartEvent(bo) || !isInterrupting(bo);
+            return bo.$instanceOf('bpmn:BoundaryEvent') && !isInterrupting(bo);
+    }
+    return false;
 }
 function isTimerSupported(element) {
     const bo = element?.businessObject;
@@ -2389,18 +2458,15 @@ function TimerTypeEntry(props) {
             properties,
         });
     };
-    // Every type is offered wherever the engine takes it, which is on more
-    // elements than the Zeebe provider offers them on. It takes no duration on
-    // the start event of a process, so none is offered there. A model which
-    // carries one all the same keeps the option, for the select to show what the
-    // model holds until another type is chosen.
+    // A type is offered where it makes sense on the element (see
+    // isTimerDefinitionTypeSupported). A model which carries another one all the
+    // same keeps the option, for the select to show what the model holds until
+    // another type is chosen.
     const getOptions = () => [
         { value: '', label: translate('<none>') },
-        { value: 'timeDate', label: translate('Date') },
-        ...(isProcessStartEvent(element) && timerDefinitionType !== 'timeDuration'
-            ? []
-            : [{ value: 'timeDuration', label: translate('Duration') }]),
-        { value: 'timeCycle', label: translate('Cycle') },
+        ...TIMER_TYPE_OPTIONS
+            .filter(({ value }) => value === timerDefinitionType || isTimerDefinitionTypeSupported(value, element))
+            .map(({ value, label }) => ({ value, label: translate(label) })),
     ];
     return SelectEntry({
         element,
@@ -2446,7 +2512,11 @@ function TimerValueEntry(props) {
         getValue,
         setValue,
         debounce,
-        tooltip: getTimerValueTooltip(timerDefinitionType, translate, isProcessStartEvent(element)),
+        tooltip: getTimerValueTooltip(timerDefinitionType, translate, {
+            processStart: isProcessStartEvent(element),
+            supported: isTimerDefinitionTypeSupported(timerDefinitionType, element),
+            timerCreated: !isPlainSubProcessStartEvent(element),
+        }),
     });
 }
 function example(code, description) {
@@ -2455,9 +2525,14 @@ function example(code, description) {
 /**
  * What the value of a timer may be, with examples. The start event of a
  * process is told apart: its expression has no variables to read, and the
- * engine takes no duration there.
+ * engine takes no duration there. So is a type the model carries on an
+ * element where it is not offered: the tooltip says what the engine makes of
+ * it.
  */
-function getTimerValueTooltip(timerDefinitionType, translate, processStart = false) {
+function getTimerValueTooltip(timerDefinitionType, translate, { processStart = false, supported = true, timerCreated = true } = {}) {
+    if (!timerCreated) {
+        return createElement('div', null, createElement('p', null, translate('The engine creates no timer for the start event of a sub-process which is not an event sub-process: the sub-process starts at once. Use a start event without a timer, or an event sub-process.')));
+    }
     const evaluated = processStart
         ? translate('The start event of a process has no variables: an expression is evaluated when the process is deployed and can only use functions such as now().')
         : translate('The value is evaluated when the timer is created.');
@@ -2475,7 +2550,9 @@ function getTimerValueTooltip(timerDefinitionType, translate, processStart = fal
             }
             return createElement('div', null, createElement('p', null, translate('A time period: an ISO 8601 duration, or a FEEL expression.')), createElement('ul', null, example('PT15S', translate('15 seconds')), example('PT1H30M', translate('1 hour and 30 minutes')), example('P14D', translate('14 days')), example('=reminderAfter', translate('the duration a process variable holds')), example('=date and time(deadline) - now()', translate('the time left until a process variable; at once if it has passed'))), createElement('p', null, evaluated));
         case 'timeCycle':
-            return createElement('div', null, createElement('p', null, translate('A cycle: an ISO 8601 repeating interval, a cron expression, or a FEEL expression.')), createElement('ul', null, example('R5/PT10S', translate('every 10 seconds, up to 5 times')), example('R/P1D', translate('every day, infinitely')), example('0 0 9-17 * * MON-FRI', translate('every hour on the hour from 9 a.m. to 5 p.m., Monday to Friday, in the time zone of the engine')), ...(processStart ? [] : [example('=reminderCycle', translate('the cycle a process variable holds'))])), createElement('p', null, processStart
+            return createElement('div', null, ...(supported ? [] : [
+                createElement('p', null, translate('A cycle is not repeated on this event: the engine fires the timer once at most, at the next occurrence of the cycle. A date or a duration fits such an event better.')),
+            ]), createElement('p', null, translate('A cycle: an ISO 8601 repeating interval, a cron expression, or a FEEL expression.')), createElement('ul', null, example('R5/PT10S', translate('every 10 seconds, up to 5 times')), example('R/P1D', translate('every day, infinitely')), example('0 0 9-17 * * MON-FRI', translate('every hour on the hour from 9 a.m. to 5 p.m., Monday to Friday, in the time zone of the engine')), ...(processStart ? [] : [example('=reminderCycle', translate('the cycle a process variable holds'))])), createElement('p', null, processStart
                 ? evaluated
                 : translate('The value is evaluated once, when the first timer of the cycle is created.')));
     }

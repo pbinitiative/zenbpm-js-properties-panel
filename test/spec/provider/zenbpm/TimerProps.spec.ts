@@ -5,6 +5,7 @@ import { act, fireEvent, render } from '@testing-library/preact';
 import { query as domQuery, queryAll as domQueryAll } from 'min-dom';
 
 import {
+  TOOLTIP_OPEN_DELAY,
   bootstrapZenBpmPropertiesPanel,
   changeInput,
   clickInput,
@@ -18,7 +19,9 @@ import {
   getTimerDefinitionType,
   getTimerEventDefinition,
   getTimerValueTooltip,
+  isPlainSubProcessStartEvent,
   isProcessStartEvent,
+  isTimerDefinitionTypeSupported,
 } from 'lib/provider/zenbpm/parts/TimerProps';
 
 import diagramXML from './fixtures/Timer.bpmn';
@@ -83,27 +86,152 @@ describe('provider/zenbpm - timer event definition', function() {
 
   describe('group', function() {
 
+    const NONE = ':<none>';
+    const DATE = 'timeDate:Date';
+    const DURATION = 'timeDuration:Duration';
+    const CYCLE = 'timeCycle:Cycle';
+
+    // a cycle is offered only where the event can fire more than once
+    for (const [ id, options ] of [
+      [ 'TimerCatch_Literal', [ NONE, DATE, DURATION ] ],
+      [ 'TimerCatch_Expression', [ NONE, DATE, DURATION ] ],
+      [ 'TimerCatch_Empty', [ NONE, DATE, DURATION ] ],
+      [ 'TimerCatch_Gateway', [ NONE, DATE, DURATION ] ],
+      [ 'TimerBoundary_Interrupting', [ NONE, DATE, DURATION ] ],
+      [ 'TimerBoundary_NonInterrupting', [ NONE, DATE, DURATION, CYCLE ] ],
+      [ 'TimerStart_EventSubProcessInterrupting', [ NONE, DATE, DURATION ] ],
+      [ 'TimerStart_EventSubProcess', [ NONE, DATE, DURATION, CYCLE ] ],
+      [ 'TimerStart_Process', [ NONE, DATE, CYCLE ] ],
+    ] as [ string, string[] ][]) {
+      it(`should offer the timer types which fit ${id}`, inject(async function(elementRegistry, selection) {
+        await select(elementRegistry, selection, id);
+
+        expect(findGroup(container, TIMER_GROUP), 'timer group').to.exist;
+        expect(domQueryAll(`[data-entry-id="${TYPE_ENTRY}"]`, container), 'type entries').to.have.length(1);
+        expect(typeOptions()).to.eql(options);
+      }));
+    }
+
+
     for (const id of [
       'TimerCatch_Literal',
       'TimerCatch_Expression',
       'TimerBoundary_Interrupting',
       'TimerBoundary_NonInterrupting',
       'TimerStart_EventSubProcess',
+      'TimerStart_EventSubProcessInterrupting',
     ]) {
-      it(`should offer every timer type and a static or FEEL value on ${id}`, inject(async function(elementRegistry, selection) {
+      it(`should offer a static or FEEL value on ${id}`, inject(async function(elementRegistry, selection) {
         await select(elementRegistry, selection, id);
 
-        expect(findGroup(container, TIMER_GROUP), 'timer group').to.exist;
-        expect(domQueryAll(`[data-entry-id="${TYPE_ENTRY}"]`, container), 'type entries').to.have.length(1);
         expect(domQueryAll(`[data-entry-id="${VALUE_ENTRY}"]`, container), 'value entries').to.have.length(1);
-
-        expect(typeOptions()).to.eql([ ':<none>', 'timeDate:Date', 'timeDuration:Duration', 'timeCycle:Cycle' ]);
 
         const toggle = feelToggle();
         expect(toggle, 'FEEL toggle').to.exist;
         expect(toggle.disabled, 'FEEL is optional').to.be.false;
       }));
     }
+
+
+    it('should tell where a timer type fits', inject(function(elementRegistry) {
+      const supported = (id: string) => [ 'timeDate', 'timeDuration', 'timeCycle' ]
+        .filter((type) => isTimerDefinitionTypeSupported(type, elementRegistry.get(id)));
+
+      expect(supported('TimerStart_Process')).to.eql([ 'timeDate', 'timeCycle' ]);
+      expect(supported('TimerStart_ProcessWithDuration')).to.eql([ 'timeDate', 'timeCycle' ]);
+      expect(supported('TimerCatch_Cycle')).to.eql([ 'timeDate', 'timeDuration' ]);
+      expect(supported('TimerBoundary_Interrupting')).to.eql([ 'timeDate', 'timeDuration' ]);
+      expect(supported('TimerBoundary_NonInterrupting')).to.eql([ 'timeDate', 'timeDuration', 'timeCycle' ]);
+      expect(supported('TimerStart_EventSubProcessInterrupting')).to.eql([ 'timeDate', 'timeDuration' ]);
+      expect(supported('TimerStart_EventSubProcess')).to.eql([ 'timeDate', 'timeDuration', 'timeCycle' ]);
+      expect(supported('TimerCatch_Gateway')).to.eql([ 'timeDate', 'timeDuration' ]);
+      expect(supported('TimerStart_SubProcess')).to.eql([]);
+
+      expect(isTimerDefinitionTypeSupported('timeSomething', elementRegistry.get('TimerCatch_Literal'))).to.be.false;
+      expect(isTimerDefinitionTypeSupported('timeDate', undefined)).to.be.false;
+    }));
+
+
+    it('should offer no cycle on an intermediate catch event whatever type is chosen', inject(async function(elementRegistry, selection) {
+      await select(elementRegistry, selection, 'TimerCatch_Literal');
+
+      for (const type of [ 'timeDate', '', 'timeDuration' ]) {
+        await act(() => fireEvent.change(typeSelect(), { target: { value: type } }));
+
+        expect(typeSelect().value, `chosen ${type}`).to.equal(type);
+        expect(typeOptions(), `chosen ${type}`).to.eql([ NONE, DATE, DURATION ]);
+      }
+    }));
+
+
+    it('should show the cycle an intermediate catch event carries, until another type is chosen', inject(async function(elementRegistry, selection) {
+      const event = await select(elementRegistry, selection, 'TimerCatch_Cycle');
+
+      expect(typeSelect().value).to.equal('timeCycle');
+      expect(typeOptions()).to.eql([ NONE, DATE, DURATION, CYCLE ]);
+      expect(staticInput().value).to.equal('R4/PT20S');
+
+      await act(() => fireEvent.change(typeSelect(), { target: { value: 'timeDuration' } }));
+
+      expect(getTimerDefinitionType(getTimerEventDefinition(event))).to.equal('timeDuration');
+      expect(typeOptions()).to.eql([ NONE, DATE, DURATION ]);
+      expect(await saveXML()).not.to.contain('R4/PT20S');
+    }));
+
+
+    it('should follow a boundary event which becomes interrupting', inject(async function(elementRegistry, selection, modeling) {
+      const event = await select(elementRegistry, selection, 'TimerBoundary_NonInterrupting');
+
+      // the cycle it carries stays on show
+      await act(() => modeling.updateProperties(event, { cancelActivity: true }));
+      expect(typeSelect().value).to.equal('timeCycle');
+      expect(typeOptions()).to.eql([ NONE, DATE, DURATION, CYCLE ]);
+
+      await act(() => fireEvent.change(typeSelect(), { target: { value: 'timeDate' } }));
+      expect(typeOptions()).to.eql([ NONE, DATE, DURATION ]);
+
+      await act(() => modeling.updateProperties(event, { cancelActivity: false }));
+      expect(typeOptions()).to.eql([ NONE, DATE, DURATION, CYCLE ]);
+    }));
+
+
+    it('should follow the start event of an event sub-process which becomes non-interrupting', inject(async function(elementRegistry, selection, modeling) {
+      const event = await select(elementRegistry, selection, 'TimerStart_EventSubProcessInterrupting');
+      expect(typeOptions()).to.eql([ NONE, DATE, DURATION ]);
+
+      await act(() => modeling.updateProperties(event, { isInterrupting: false }));
+      expect(typeOptions()).to.eql([ NONE, DATE, DURATION, CYCLE ]);
+    }));
+
+
+    it('should follow the start event of an event sub-process which becomes interrupting', inject(async function(elementRegistry, selection, modeling) {
+      const event = await select(elementRegistry, selection, 'TimerStart_EventSubProcess');
+
+      // the cycle it carries stays on show
+      await act(() => modeling.updateProperties(event, { isInterrupting: true }));
+      expect(typeSelect().value).to.equal('timeCycle');
+      expect(typeOptions()).to.eql([ NONE, DATE, DURATION, CYCLE ]);
+      expect(staticInput().value).to.equal('R3/PT10S');
+
+      await act(() => fireEvent.change(typeSelect(), { target: { value: 'timeDuration' } }));
+      expect(typeOptions()).to.eql([ NONE, DATE, DURATION ]);
+    }));
+
+
+    // no valid BPMN, and the engine creates no timer for it
+    it('should offer no timer type on the start event of a sub-process which is no event sub-process', inject(async function(elementRegistry, selection) {
+      const event = await select(elementRegistry, selection, 'TimerStart_SubProcess');
+
+      // the date it carries stays on show
+      expect(typeSelect().value).to.equal('timeDate');
+      expect(typeOptions()).to.eql([ NONE, DATE ]);
+      expect(staticInput().value).to.equal('2026-10-01T12:00:00Z');
+
+      await act(() => fireEvent.change(typeSelect(), { target: { value: '' } }));
+
+      expect(getTimerDefinitionType(getTimerEventDefinition(event))).not.to.exist;
+      expect(typeOptions()).to.eql([ NONE ]);
+    }));
 
 
     it('should offer no duration on the start event of a process', inject(async function(elementRegistry, selection) {
@@ -322,13 +450,13 @@ describe('provider/zenbpm - timer event definition', function() {
     it('should replace the value of the former type', inject(async function(elementRegistry, selection) {
       const event = await select(elementRegistry, selection, 'TimerCatch_Expression');
 
-      await act(() => fireEvent.change(typeSelect(), { target: { value: 'timeCycle' } }));
+      await act(() => fireEvent.change(typeSelect(), { target: { value: 'timeDuration' } }));
 
       const timerEventDefinition = getTimerEventDefinition(event);
       expect(timerEventDefinition.get('timeDate')).not.to.exist;
-      expect(timerEventDefinition.get('timeDuration')).not.to.exist;
-      expect(getTimerDefinitionType(timerEventDefinition)).to.equal('timeCycle');
-      expect(timerValue(event, 'timeCycle')).not.to.exist;
+      expect(timerEventDefinition.get('timeCycle')).not.to.exist;
+      expect(getTimerDefinitionType(timerEventDefinition)).to.equal('timeDuration');
+      expect(timerValue(event, 'timeDuration')).not.to.exist;
 
       const xml = await saveXML();
       expect(xml).not.to.contain('=dueAt');
@@ -350,9 +478,20 @@ describe('provider/zenbpm - timer event definition', function() {
 
   describe('tooltip', function() {
 
-    function tooltipText(type: string, processStart = false) {
-      const { container: tooltip } = render(getTimerValueTooltip(type, (text: string) => text, processStart));
+    function tooltipText(type: string, processStart = false, supported = true, timerCreated = true) {
+      const { container: tooltip } = render(
+        getTimerValueTooltip(type, (text: string) => text, { processStart, supported, timerCreated }),
+      );
       return tooltip.textContent as string;
+    }
+
+    // the tooltip the panel shows for the value: its label opens it a moment
+    // after the pointer enters
+    async function valueTooltip() {
+      const label = domQuery(`[data-entry-id="${VALUE_ENTRY}"] .bio-properties-panel-tooltip-wrapper`, container) as HTMLElement;
+      await act(() => fireEvent.mouseEnter(label));
+      await act(() => new Promise((resolve) => setTimeout(resolve, TOOLTIP_OPEN_DELAY + 50)));
+      return (domQuery('.bio-properties-panel-tooltip', label) as HTMLElement).textContent as string;
     }
 
     it('should tell the start event of a process from the other timer events', inject(function(elementRegistry) {
@@ -395,6 +534,60 @@ describe('provider/zenbpm - timer event definition', function() {
       expect(text).to.contain('The engine takes no duration on the start event of a process');
       expect(text).not.to.contain('=reminderAfter');
     });
+
+
+    it('should tell the start event of a sub-process which is no event sub-process', inject(function(elementRegistry) {
+      expect(isPlainSubProcessStartEvent(elementRegistry.get('TimerStart_SubProcess'))).to.be.true;
+
+      for (const id of [
+        'TimerStart_Process',
+        'TimerStart_EventSubProcess',
+        'TimerStart_EventSubProcessInterrupting',
+        'TimerCatch_Literal',
+        'TimerBoundary_Interrupting',
+        'UserTask_1',
+      ]) {
+        expect(isPlainSubProcessStartEvent(elementRegistry.get(id)), id).to.be.false;
+      }
+    }));
+
+
+    it('should say that a cycle is not repeated where none is offered, and keep its help', function() {
+      const text = tooltipText('timeCycle', false, false);
+
+      expect(text).to.contain('A cycle is not repeated on this event');
+      expect(text).to.contain('once at most, at the next occurrence');
+      expect(text).to.contain('=reminderCycle').and.to.contain('evaluated once');
+      expect(text.indexOf('A cycle is not repeated'), 'the warning comes first').to.equal(0);
+    });
+
+
+    it('should say that the engine creates no timer where it creates none', function() {
+      for (const type of [ 'timeDate', 'timeDuration', 'timeCycle' ]) {
+        const text = tooltipText(type, false, false, false);
+
+        expect(text, type).to.contain('The engine creates no timer for the start event of a sub-process');
+        expect(text, type).not.to.contain('ISO 8601');
+      }
+    });
+
+
+    it('should show these tooltips on the type an element carries where none is offered', inject(async function(elementRegistry, selection, modeling) {
+      await select(elementRegistry, selection, 'TimerCatch_Cycle');
+      expect(await valueTooltip()).to.contain('A cycle is not repeated on this event');
+
+      await select(elementRegistry, selection, 'TimerStart_SubProcess');
+      expect(await valueTooltip()).to.contain('The engine creates no timer');
+
+      // a cycle which fits has the help alone, until the event becomes interrupting
+      const boundary = await select(elementRegistry, selection, 'TimerBoundary_NonInterrupting');
+      expect(await valueTooltip()).to.contain('=reminderCycle').and.not.to.contain('not repeated');
+
+      await act(() => modeling.updateProperties(boundary, { cancelActivity: true }));
+      await select(elementRegistry, selection, 'TimerCatch_Literal');
+      await select(elementRegistry, selection, 'TimerBoundary_NonInterrupting');
+      expect(await valueTooltip()).to.contain('A cycle is not repeated on this event').and.to.contain('=reminderCycle');
+    }));
 
 
     it('should name the time zone a cron expression is read in', function() {

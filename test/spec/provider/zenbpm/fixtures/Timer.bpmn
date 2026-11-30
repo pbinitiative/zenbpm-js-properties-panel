@@ -2,6 +2,7 @@
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
                   xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
                   xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
+                  xmlns:di="http://www.omg.org/spec/DD/20100524/DI"
                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
                   xmlns:zenbpm="http://zenbpm.pbinitiative.org/1.0"
                   id="Definitions_1"
@@ -30,6 +31,21 @@
     <bpmn:intermediateCatchEvent id="TimerCatch_Empty" name="Not set yet">
       <bpmn:timerEventDefinition id="TimerEventDefinition_empty" />
     </bpmn:intermediateCatchEvent>
+    <bpmn:intermediateCatchEvent id="TimerCatch_Cycle" name="Carries a cycle">
+      <bpmn:timerEventDefinition id="TimerEventDefinition_catchCycle">
+        <bpmn:timeCycle xsi:type="bpmn:tFormalExpression">R4/PT20S</bpmn:timeCycle>
+      </bpmn:timerEventDefinition>
+    </bpmn:intermediateCatchEvent>
+    <bpmn:eventBasedGateway id="EventBasedGateway_1">
+      <bpmn:outgoing>Flow_GatewayTimer</bpmn:outgoing>
+    </bpmn:eventBasedGateway>
+    <bpmn:intermediateCatchEvent id="TimerCatch_Gateway" name="Timeout of the gateway">
+      <bpmn:incoming>Flow_GatewayTimer</bpmn:incoming>
+      <bpmn:timerEventDefinition id="TimerEventDefinition_gateway">
+        <bpmn:timeDuration xsi:type="bpmn:tFormalExpression">PT5M</bpmn:timeDuration>
+      </bpmn:timerEventDefinition>
+    </bpmn:intermediateCatchEvent>
+    <bpmn:sequenceFlow id="Flow_GatewayTimer" sourceRef="EventBasedGateway_1" targetRef="TimerCatch_Gateway" />
     <bpmn:intermediateCatchEvent id="MessageCatch_1" name="Message">
       <bpmn:messageEventDefinition id="MessageEventDefinition_1" />
     </bpmn:intermediateCatchEvent>
@@ -51,6 +67,20 @@
         </bpmn:timerEventDefinition>
       </bpmn:startEvent>
     </bpmn:subProcess>
+    <bpmn:subProcess id="EventSubProcess_2" triggeredByEvent="true">
+      <bpmn:startEvent id="TimerStart_EventSubProcessInterrupting" name="Deadline">
+        <bpmn:timerEventDefinition id="TimerEventDefinition_eventSubProcessInterrupting">
+          <bpmn:timeDuration xsi:type="bpmn:tFormalExpression">PT45M</bpmn:timeDuration>
+        </bpmn:timerEventDefinition>
+      </bpmn:startEvent>
+    </bpmn:subProcess>
+    <bpmn:subProcess id="SubProcess_1">
+      <bpmn:startEvent id="TimerStart_SubProcess" name="No valid BPMN">
+        <bpmn:timerEventDefinition id="TimerEventDefinition_subProcess">
+          <bpmn:timeDate xsi:type="bpmn:tFormalExpression">2026-10-01T12:00:00Z</bpmn:timeDate>
+        </bpmn:timerEventDefinition>
+      </bpmn:startEvent>
+    </bpmn:subProcess>
   </bpmn:process>
   <bpmndi:BPMNDiagram id="BPMNDiagram_1">
     <bpmndi:BPMNPlane id="BPMNPlane_1" bpmnElement="Process_1">
@@ -68,6 +98,9 @@
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="TimerCatch_Empty_di" bpmnElement="TimerCatch_Empty">
         <dc:Bounds x="452" y="102" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="TimerCatch_Cycle_di" bpmnElement="TimerCatch_Cycle">
+        <dc:Bounds x="652" y="102" width="36" height="36" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="MessageCatch_1_di" bpmnElement="MessageCatch_1">
         <dc:Bounds x="552" y="102" width="36" height="36" />
@@ -87,6 +120,28 @@
       <bpmndi:BPMNShape id="TimerStart_EventSubProcess_di" bpmnElement="TimerStart_EventSubProcess">
         <dc:Bounds x="352" y="242" width="36" height="36" />
       </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="EventSubProcess_2_di" bpmnElement="EventSubProcess_2" isExpanded="true">
+        <dc:Bounds x="320" y="360" width="260" height="120" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="TimerStart_EventSubProcessInterrupting_di" bpmnElement="TimerStart_EventSubProcessInterrupting">
+        <dc:Bounds x="352" y="402" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="SubProcess_1_di" bpmnElement="SubProcess_1" isExpanded="true">
+        <dc:Bounds x="620" y="200" width="260" height="120" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="TimerStart_SubProcess_di" bpmnElement="TimerStart_SubProcess">
+        <dc:Bounds x="652" y="242" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="EventBasedGateway_1_di" bpmnElement="EventBasedGateway_1">
+        <dc:Bounds x="745" y="95" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="TimerCatch_Gateway_di" bpmnElement="TimerCatch_Gateway">
+        <dc:Bounds x="852" y="102" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Flow_GatewayTimer_di" bpmnElement="Flow_GatewayTimer">
+        <di:waypoint x="795" y="120" />
+        <di:waypoint x="852" y="120" />
+      </bpmndi:BPMNEdge>
     </bpmndi:BPMNPlane>
   </bpmndi:BPMNDiagram>
 </bpmn:definitions>
