@@ -24,6 +24,7 @@ It reads and writes ZenBPM extension elements (defined by [`@pbinitiative/zenbpm
 | Multi-instance elements | **Multi-instance** | Input collection, Element variable, Output collection, Output element, Completion condition |
 | Sequence flows / boundary events | **Condition** | Condition expression (FEEL) |
 | Service / Send / User Task, Business Rule Task — Job worker with a Type, Message Intermediate Throw Event (none of them multi-instance), Start Event directly under the process, and any element that has listeners | **Execution listeners** | Event type (Start / End; End only on a start event), Type, Retries per listener, and Retry backoff for a listener which came with one (*Create* adds a listener behind the ones there; the delete button of a listener removes it) |
+| Timer events (Start Event, Intermediate Catch Event, Boundary Event) | **Timer** | Type (Date / Duration / Cycle), Value (static or FEEL) |
 | Process | **Version tag** | Tag value |
 | Message catch events (Intermediate Catch Event, Boundary Event), Start Event in event sub-process | **Message** | Subscription correlation key (FEEL) |
 | Any element | **Extension properties** | Key/value pairs (`name` / `value`) |
@@ -37,6 +38,19 @@ It reads and writes ZenBPM extension elements (defined by [`@pbinitiative/zenbpm
 > \* The **Version tag** text field only appears when you select *Version tag* from the **Binding** dropdown. The Binding dropdown has two options: *Latest* (always use the newest deployed version) and *Version tag* (use a specific version identified by a tag string).
 
 > A Message Intermediate Throw Event is executed as a job, like a Send Task, so it shows **Task definition** instead of the stock **Message** group (global message reference).
+
+> The **Timer** group keeps the stock Type select and turns the Value into a field which is either static or a FEEL expression: a value starting with `=` (`=dueAt`, `=date and time(sentAt) + duration("P3D")`) is evaluated by the engine against the variables of the process instance when the timer is created, any other value (`PT15M`, `R3/PT10S`, a cron expression) is a literal. The `=` is stored with the value, as the body of `bpmn:timeDate` / `bpmn:timeDuration` / `bpmn:timeCycle`. A type is offered where it makes sense on the element, by the rules of Camunda 8:
+>
+> | Timer event | Date | Duration | Cycle |
+> |---|---|---|---|
+> | Start Event of a process | ✓ | – | ✓ |
+> | Start Event of an event sub-process, interrupting | ✓ | ✓ | – |
+> | Start Event of an event sub-process, non-interrupting | ✓ | ✓ | ✓ |
+> | Intermediate Catch Event (also behind an event-based gateway) | ✓ | ✓ | – |
+> | Boundary Event, interrupting | ✓ | ✓ | – |
+> | Boundary Event, non-interrupting | ✓ | ✓ | ✓ |
+>
+> A duration needs a moment to be measured from, which the start event of a process, whose timer is created with the deployment, does not have: the engine refuses one there. A cycle needs an event which can fire more than once: an intermediate catch event lets its token go on with the first occurrence, an interrupting boundary event ends its activity with it and an interrupting start event of an event sub-process the enclosing scope. The engine takes a cycle there all the same, but creates one timer, for the next occurrence, and does not repeat it. No type is offered on the start event of a sub-process which is not an event sub-process (an embedded sub-process, a transaction, an ad-hoc sub-process): a timer there is no valid BPMN and the engine creates none. A type the model already carries where it is not offered stays in the select until another one is chosen, and the tooltip of the Value says what the engine makes of it. On the start event of a process the tooltip also says that an expression has no variables to read.
 
 ---
 
